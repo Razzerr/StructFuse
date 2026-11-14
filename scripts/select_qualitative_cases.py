@@ -59,9 +59,9 @@ Usage (local, CPU, seconds):
     python scripts/select_qualitative_cases.py \
         --reference logs/.../paper_650m_trufor_s42_bs1/.../per_sample_metrics.tsv \
         --control   logs/.../paper_650m_trufor_no_templates_s42_bs1/.../per_sample_metrics.tsv \
-        --identity  paper/retrieval_identity/artifacts/650m_trufor_s42_2026/per_sample_best_template_identity.tsv \
-        --coverage  paper/template_coverage/artifacts_650m_2026/coverage_per_chain.tsv \
-        --out-dir   paper/qualitative_cases/artifacts_650m_s42_2026
+        --identity  paper/retrieval_identity/artifacts/650m_trufor_s42_2026cb/per_sample_best_template_identity.tsv \
+        --coverage  paper/template_coverage/artifacts_650m_2026cb/coverage_per_chain.tsv \
+        --out-dir   paper/qualitative_cases/artifacts_650m_s42_2026cb
 """
 
 from __future__ import annotations

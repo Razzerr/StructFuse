@@ -383,8 +383,12 @@ def test_launcher_pins_the_evaluation_runs_instead_of_discovering_files():
         assert key in block, key
     for gone in ("+export.threshold=", "+export.per_sample_tsv=", "newest_ckpt", "find "):
         assert gone not in block, f"{gone!r} must not be used: provenance is pinned"
-    assert '"n87663ed"' in src and '"qux75yw4"' in src, "the two bs=1 evaluation run ids"
-    assert "2026-09-11_08-45-58" in src and "2026-09-11_08-47-11" in src, "their hydra run dirs"
+    pins = [ln for ln in src.splitlines() if ln.startswith('run_export "export-maps')]
+    assert len(pins) == 2, pins
+    # Generation 2026cb: 650M run 1 (0krgjdgn) and its matched no-template control (382ur50k).
+    assert '"0krgjdgn"' in pins[0] and "paper_650m_trufor_s42_bs1/runs/2026-11-11_11-26-21" in pins[0]
+    assert '"382ur50k"' in pins[1] and \
+        "paper_650m_trufor_no_templates_s42_bs1/runs/2026-11-11_11-26-21" in pins[1]
     assert 'export-maps* ) && "${MODE}" == "all"' in src, "export is opt-in, not part of --all"
 
 

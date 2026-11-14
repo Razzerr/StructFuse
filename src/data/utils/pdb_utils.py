@@ -6,6 +6,8 @@ from Bio.PDB.Chain import Chain
 import numpy as np
 import gemmi
 
+from src.data.utils.cb_geometry import virtual_cb
+
 # Standard amino acids
 AMINOACID_MAP = {
     "ALA": "A",
@@ -153,14 +155,6 @@ def read_mmcif_structure(path: str) -> gemmi.Structure:
 
 # Where each residue's Cβ position came from (stored per residue as `cb_source`).
 CB_NONE, CB_ATOM, CB_GLY_CA, CB_VIRTUAL, CB_CA_FALLBACK = 0, 1, 2, 3, 4
-
-
-def virtual_cb(n: np.ndarray, ca: np.ndarray, c: np.ndarray) -> np.ndarray:
-    """Ideal-geometry Cβ from backbone N, Cα, C (the trRosetta/AF2 pseudo-Cβ constants)."""
-    b = ca - n
-    cc = c - ca
-    a = np.cross(b, cc)
-    return -0.58273431 * a + 0.56802827 * b - 0.54067466 * cc + ca
 
 
 def _xyz(atom) -> np.ndarray:

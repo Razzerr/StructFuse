@@ -59,15 +59,15 @@ Hydra: `export` is not a declared group, so every key is appended with `+`:
 
     python scripts/export_contact_maps.py experiment=trufor_fusion_with_dist_650M \
         data.eval_batch_size=1 data.num_workers=0 \
-        +export.requests=paper/qualitative_cases/artifacts_650m_s42_2026/export_requests.tsv \
+        +export.requests=paper/qualitative_cases/artifacts_650m_s42_2026cb/export_requests.tsv \
         +export.tag=structfuse \
-        +export.eval_run_dir=logs/paper_650m_trufor_s42_bs1/runs/2026-09-11_08-45-58 \
-        +export.eval_audit_manifest=.temp/audit/n87663ed/manifest.json
+        +export.eval_run_dir=logs/paper_650m_trufor_s42_bs1/runs/2026-11-11_11-26-21 \
+        +export.eval_audit_manifest=.temp/audit/0krgjdgn/manifest.json
 
     python scripts/export_contact_maps.py experiment=trufor_no_templates_650M ... \
         +export.tag=no_templates \
-        +export.eval_run_dir=logs/paper_650m_trufor_no_templates_s42_bs1/runs/2026-09-11_08-47-11 \
-        +export.eval_audit_manifest=.temp/audit/qux75yw4/manifest.json
+        +export.eval_run_dir=logs/paper_650m_trufor_no_templates_s42_bs1/runs/2026-11-11_11-26-21 \
+        +export.eval_audit_manifest=.temp/audit/382ur50k/manifest.json
 
 `ckpt_path` may be given to override the manifest's path (same file moved); the
 fingerprint check still applies.

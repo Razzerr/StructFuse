@@ -10,8 +10,10 @@ Per chain (the subset rows of a pinned bs=1 per-sample table):
    was scored on. Written to labels/<pid>.npz, so other external methods (the CASP16
    AF2/AF3 models, scored locally) use exactly the same labels.
 2. ESMFold on the FULL chain sequence the dataset holds (the sequence StructFuse saw),
-   final structure-module Calpha coordinates -> esmfold/<pid>.npz.
-3. Score with scripts.external_contacts (p = 8/(8+d), per_sample_metric_rows).
+   final structure-module atom14 coordinates; Calpha and Cbeta (placed like our
+   labels: CB, Calpha for glycine, virtual Cbeta when CB is absent) -> esmfold/<pid>.npz.
+3. Score the Cbeta distances with scripts.external_contacts (p = 8/(8+d),
+   per_sample_metric_rows).
 
 Gate: each chain's seq_len, n_valid_long_pairs and n_pos_long must equal the pinned
 table — i.e. the labels are the ones the reported metrics were computed on.
@@ -38,7 +40,13 @@ from omegaconf import DictConfig
 
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
-from scripts.external_contacts import THRESHOLD, load_labels, save_labels, score_coords  # noqa: E402
+from scripts.external_contacts import (  # noqa: E402
+    THRESHOLD,
+    cb_from_atom14,
+    load_labels,
+    save_labels,
+    score_coords,
+)
 
 GATE_COLUMNS = ("seq_len", "n_valid_long_pairs", "n_pos_long")
 
@@ -121,15 +129,19 @@ def main(cfg: DictConfig) -> None:
         if device.type == "cuda":
             torch.cuda.synchronize()
         secs = time.perf_counter() - t0
-        ca = out["positions"][-1, 0, :, 1, :].float().cpu().numpy()  # atom14 index 1 = CA
+        pos = out["positions"][-1, 0].float().cpu().numpy()          # (L, 14, 3) atom14
+        exists = out["atom14_atom_exists"][0].float().cpu().numpy() > 0.5
         plddt = out["plddt"][0, :, 1].float().cpu().numpy()          # atom37 index 1 = CA
-        if ca.shape[0] != len(seq):
-            raise SystemExit(f"{pid}: ESMFold returned {ca.shape[0]} residues for {len(seq)}")
+        if pos.shape[0] != len(seq):
+            raise SystemExit(f"{pid}: ESMFold returned {pos.shape[0]} residues for {len(seq)}")
+        ca = pos[:, 1]
+        cb = cb_from_atom14(pos, exists, seq)
         np.savez_compressed(coords_dir / f"{pid}.npz", ca=ca.astype(np.float32),
-                            plddt=plddt.astype(np.float32), seq=np.asarray(seq))
+                            cb=cb.astype(np.float32), plddt=plddt.astype(np.float32),
+                            seq=np.asarray(seq))
 
         labels = load_labels(labels_dir / f"{pid}.npz")
-        row = score_coords(labels, ca, {"method": "esmfold", "fold_seconds": secs,
+        row = score_coords(labels, cb, {"method": "esmfold", "fold_seconds": secs,
                                         "full_len": len(seq), "mean_plddt_ca": float(plddt.mean())})
         for key in GATE_COLUMNS:
             got, want = gate_value(row, key), gate_value(reference[pid], key)
@@ -155,8 +167,9 @@ def main(cfg: DictConfig) -> None:
         "chunk_size": chunk, "subset": subset, "n_chains": len(rows),
         "reference_tsv": str(reference_tsv), "experiment_for_labels": str(cfg.get("task_name", "")),
         "input_sequence": "full chain sequence held by the dataset (retained coordinate-file residues)",
-        "coordinates": "positions[-1] (final structure-module block), atom14 index 1 = CA",
-        "score": f"p = 8/(8+d_CA); threshold {THRESHOLD} <=> d <= 8 A",
+        "coordinates": "positions[-1] (final structure-module block), atom14; Cbeta = CB, "
+                       "Calpha for glycine, virtual Cbeta from N/CA/C when CB is absent",
+        "score": f"p = 8/(8+d_CB); threshold {THRESHOLD} <=> d <= 8 A",
         "gate": {"columns": list(GATE_COLUMNS), "mismatches": mismatches,
                  "status": "PASS" if not mismatches else "FAIL"},
         "fold_seconds_total": float(sum(r["fold_seconds"] for r in rows)),

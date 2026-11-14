@@ -17,7 +17,9 @@
 #   ./configs/experiment/launch_preflight.sh --only verify-clusters # chain cluster labels re-derived independently of the resolver
 #   ./configs/experiment/launch_preflight.sh --only pytest          # whole tests/phase0 with the real parasail, gemmi and torch
 #   ./configs/experiment/launch_preflight.sh --only esm3b-cache     # ESM-2 3B embeddings of the train/val/test chains
-# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest and esm3b-cache are opt-in and never part of --all.
+#   ./configs/experiment/launch_preflight.sh --only identity-2026cb # Table 2 identity audit on the 2026cb headline pair
+#   ./configs/experiment/launch_preflight.sh --only composition-2026cb  # split and cluster composition of 2026cb
+# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest, esm3b-cache, identity-2026cb and composition-2026cb are opt-in and never part of --all.
 
 set -euo pipefail
 
@@ -52,7 +54,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${MODE}" ]]; then
-    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache}." >&2
+    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb}." >&2
     exit 2
 fi
 
@@ -92,7 +94,7 @@ run_selected() {
 
 if [[ "${MODE}" == "only" ]]; then
     case "${ONLY}" in
-        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache) ;;
+        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb) ;;
         *)
             echo "Invalid --only value: ${ONLY}" >&2
             exit 2
@@ -122,7 +124,7 @@ run_selected "cost" "scripts/cost_benchmark.py" "paper_cost_650m" "04:00:00" \
 # threshold from the evaluation's eval_metrics.json at full precision, and
 # refuses unless every per-sample metric of that evaluation is reproduced.
 # `paper/` is untracked: copy export_requests.tsv to the server first.
-EXPORT_REQUESTS="${EXPORT_REQUESTS:-paper/qualitative_cases/artifacts_650m_s42_2026/export_requests.tsv}"
+EXPORT_REQUESTS="${EXPORT_REQUESTS:-paper/qualitative_cases/artifacts_650m_s42_2026cb/export_requests.tsv}"
 
 run_export() {
     local key="$1" experiment="$2" eval_run_id="$3" eval_run_dir="$4" tag="$5"
@@ -147,21 +149,24 @@ run_export() {
          +export.requests=${EXPORT_REQUESTS} +export.tag=${tag} \
          +export.eval_run_dir=${run_dir} +export.eval_audit_manifest=${audit}"
 }
-# The two bs=1 evaluations of final_runs.md: W&B run id and hydra run dir.
-run_export "export-maps"       "trufor_fusion_with_dist_650M" "n87663ed" "paper_650m_trufor_s42_bs1/runs/2026-09-11_08-45-58"              "structfuse"
-run_export "export-maps-notpl" "trufor_no_templates_650M"     "qux75yw4" "paper_650m_trufor_no_templates_s42_bs1/runs/2026-09-11_08-47-11" "no_templates"
+# The two bs=1 evaluations of generation 2026cb (650M run 1 and its matched
+# no-template control): W&B run id and hydra run dir. Generation 2026 used
+# n87663ed / 2026-09-11_08-45-58 and qux75yw4 / 2026-09-11_08-47-11.
+run_export "export-maps"       "trufor_fusion_with_dist_650M" "0krgjdgn" "paper_650m_trufor_s42_bs1/runs/2026-11-11_11-26-21"              "structfuse"
+run_export "export-maps-notpl" "trufor_no_templates_650M"     "382ur50k" "paper_650m_trufor_no_templates_s42_bs1/runs/2026-11-11_11-26-21" "no_templates"
 
 # ── External reference: ESMFold on the evaluated CASP16 chains (opt-in). ──
 # One-off first, on the login node: bash scripts/setup_esmfold_env.sh
-# Labels come from the evaluation collate of a no-retrieval experiment; the gate
-# checks them against the pinned bs=1 table of the headline run (n87663ed).
+# Labels come from the evaluation collate of a no-retrieval experiment (Cbeta
+# labels of generation 2026cb); the gate checks them against the pinned bs=1
+# table of the headline run (0krgjdgn).
 ESMFOLD_VENV="${ESMFOLD_VENV:-/mnt/storage_6/project_data/pl0735-01/old_pl0468-02/venvs/esmfold}"
 run_esmfold() {
     local key="$1" max_chains="$2" time_limit="$3"
     if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
         return
     fi
-    local ref="${LOGS_DIR}/paper_650m_trufor_s42_bs1/runs/2026-09-11_08-45-58/per_sample_metrics.tsv"
+    local ref="${LOGS_DIR}/paper_650m_trufor_s42_bs1/runs/2026-11-11_11-26-21/per_sample_metrics.tsv"
     if [[ "${DRY_RUN}" != "true" ]]; then
         local missing=""
         [[ -x "${ESMFOLD_VENV}/bin/python" ]] || missing="${missing} ${ESMFOLD_VENV} (run scripts/setup_esmfold_env.sh)"
@@ -349,3 +354,52 @@ run_esm3b_cache
 
 run_selected "ceiling" "scripts/ceiling.py" "paper_ceiling_t33" "02:00:00"
 run_selected "correlation" "scripts/feature_correlation.py" "paper_feature_corr_t33" "02:00:00"
+
+# Identity audit (Table 2, analysis H) on generation 2026cb: replays retrieval for
+# the evaluated test chains of the pinned bs=1 pair (650M run 1 and its matched
+# no-template control) on index_t33_2026cb, with the production same-protein rule
+# and local alignment; top-1 identity by crop and full chain, paired gains per
+# cluster. The reference table fixes the population, so no skip list is read.
+IDENTITY_OUT="${TEMP_DIR}/identity_2026cb"
+run_identity_2026cb() {
+    local key="identity-2026cb"
+    if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
+        return
+    fi
+    local ref="logs/paper_650m_trufor_s42_bs1/runs/2026-11-11_11-26-21/per_sample_metrics.tsv"
+    local ctl="logs/paper_650m_trufor_no_templates_s42_bs1/runs/2026-11-11_11-26-21/per_sample_metrics.tsv"
+    if [[ "${DRY_RUN}" != "true" && -e "${IDENTITY_OUT}" ]]; then
+        echo "SKIP ${key}: ${IDENTITY_OUT} already exists; move it away to rerun" >&2
+        return
+    fi
+    local job_name="paper_identity_2026cb"
+    local command="python scripts/retrieval_identity_audit.py --label 650m_trufor_s42_2026cb \
+--index-dir data/index_t33_2026cb --data-root data/processed_2026cb \
+--id-list data/output_splits_2026cb/test_ids.txt --splits-json data/output_splits_2026cb/mmcif_final_splits.json \
+--skip-ids-file '' --per-sample-tsv ${ref} --control-per-sample-tsv ${ctl} \
+--identity-scope both --bootstrap cluster --out-dir ${IDENTITY_OUT} 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
+    submit_job "${command}" "${job_name}" "06:00:00" 16 "128G" >/dev/null
+}
+run_identity_2026cb
+
+# Split and cluster composition of generation 2026cb (Methods protocol tables):
+# entries, chains and clusters per split after the 2026cb skip lists, and the
+# chains-per-cluster cap curve of val and test. Read-only, minutes.
+COMPOSITION_OUT="${TEMP_DIR}/composition_2026cb"
+run_composition_2026cb() {
+    local key="composition-2026cb"
+    if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
+        return
+    fi
+    local splits="data/output_splits_2026cb"
+    local skips="--skip-ids ${splits}/no_cluster_ids.txt --skip-ids ${splits}/low_cb_ids.txt --skip-ids ${splits}/same_protein_as_train_ids.txt"
+    local job_name="paper_composition_2026cb"
+    local command="{ mkdir -p ${COMPOSITION_OUT} && \
+python scripts/split_composition.py --split-dir ${splits} --npz-lengths data/processed_2026cb/npz_lengths.json \
+${skips} --out ${COMPOSITION_OUT}/split_composition_2026cb.tsv && \
+python scripts/cluster_composition.py --split-dir ${splits} --corrupt-ids '' \
+--skip-ids ${splits}/low_cb_ids.txt --skip-ids ${splits}/same_protein_as_train_ids.txt \
+--out-tsv ${COMPOSITION_OUT}/cluster_composition_2026cb.tsv; } 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
+    submit_job "${command}" "${job_name}" "00:30:00" 4 "32G" >/dev/null
+}
+run_composition_2026cb

@@ -1,9 +1,11 @@
 """External structure predictions are scored like StructFuse, on our labels.
 
 Pins the conventions of scripts/external_contacts.py: the distance score ranks pairs
-by predicted Calpha distance and its 0.5 threshold is the d <= 8 A contact call;
-uncovered residues are predicted non-contacts; the PDB/CASP-TS reader ignores ions
-and nucleic acids; the sequence map follows identical blocks across gaps.
+by predicted Cbeta distance and its 0.5 threshold is the d <= 8 A contact call;
+uncovered residues are predicted non-contacts; Cbeta of a predicted structure is
+placed exactly as in our label build (CB, Calpha for glycine, virtual Cbeta);
+the PDB/CASP-TS reader ignores ions and nucleic acids; the sequence map follows
+identical blocks across gaps.
 """
 
 import sys
@@ -15,13 +17,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from scripts.external_contacts import (  # noqa: E402
+    ATOM14_INDEX,
     THRESHOLD,
+    cb_from_atom14,
     coords_on_our_chain,
     map_sequence,
-    parse_ca_model,
+    parse_cb_model,
     prob_from_coords,
     score_chain,
 )
+from src.data.utils.cb_geometry import virtual_cb  # noqa: E402
 
 
 def helix_like(n: int, seed: int = 0) -> np.ndarray:
@@ -84,24 +89,67 @@ def test_perfect_structure_scores_like_the_oracle():
     assert abs(row["f1_long"] - 1.0) < 1e-9 or n_pos == 0
 
 
-def test_reader_keeps_protein_calpha_only():
+def _atom(serial, name, resn, ch, resi, x, y=0.0, z=0.0, rec="ATOM  ", alt=" "):
+    return (f"{rec}{serial:5d} {name:<4s}{alt}{resn:>3s} {ch}{resi:4d}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00")
+
+
+def test_reader_places_cbeta_like_the_label_build():
+    n, ca, c = np.array([0.0, 1.4, 0.0]), np.array([0.0, 0.0, 0.0]), np.array([1.5, 0.0, 0.0])
     pdb = "\n".join([
-        "ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00  0.00           N",
-        "ATOM      2  CA  GLY A   1       1.000   0.000   0.000  1.00  0.00           C",
-        "ATOM      3  CA AALA A   2       2.000   0.000   0.000  0.50  0.00           C",
-        "ATOM      4  CA BALA A   2       9.000   0.000   0.000  0.50  0.00           C",
-        "HETATM    5  CA  MSE A   3       3.000   0.000   0.000  1.00  0.00           C",
-        "HETATM    6 CA    CA A 101       5.000   5.000   5.000  1.00  0.00          CA",
-        "ATOM      7  P     A R   1       7.000   0.000   0.000  1.00  0.00           P",
-        "ATOM      8  CA  LYS B   1       4.000   0.000   0.000  1.00  0.00           C",
+        # GLY: Calpha, even with a (spurious) CB record.
+        _atom(1, "N", "GLY", "A", 1, 0.0, 1.0), _atom(2, "CA", "GLY", "A", 1, 1.0),
+        _atom(3, "CB", "GLY", "A", 1, 50.0),
+        # ALA with CB: the CB atom; altloc A wins over B.
+        _atom(4, "CA", "ALA", "A", 2, 2.0), _atom(5, "CB", "ALA", "A", 2, 2.5, alt="A"),
+        _atom(6, "CB", "ALA", "A", 2, 9.0, alt="B"),
+        # SER without CB but with N and C: virtual Cbeta.
+        _atom(7, "N", "SER", "A", 3, *n), _atom(8, "CA", "SER", "A", 3, *ca),
+        _atom(9, "C", "SER", "A", 3, *c),
+        # MSE (HETATM) with only Calpha: Calpha fallback.
+        _atom(10, "CA", "MSE", "A", 4, 3.0, rec="HETATM"),
+        # LEU with CB but no Calpha: not a residue of our chain.
+        _atom(11, "CB", "LEU", "A", 5, 4.0),
+        # Calcium ion, RNA phosphate: ignored.
+        _atom(12, "CA", "CA", "A", 101, 5.0, 5.0, 5.0, rec="HETATM"),
+        _atom(13, "P", "A", "R", 1, 7.0),
+        _atom(14, "CA", "LYS", "B", 1, 4.0),
         "ENDMDL",
-        "ATOM      9  CA  TRP B   2       4.000   0.000   0.000  1.00  0.00           C",
+        _atom(15, "CA", "TRP", "B", 2, 4.0),
     ])
-    out = parse_ca_model(pdb)
+    out = parse_cb_model(pdb)
     assert set(out) == {"A", "B"}
     seq, xyz = out["A"]
-    assert seq == "GAM" and xyz[:, 0].tolist() == [1.0, 2.0, 3.0]
+    assert seq == "GASM"
+    assert xyz[0].tolist() == [1.0, 0.0, 0.0]
+    assert xyz[1].tolist() == [2.5, 0.0, 0.0]
+    assert np.allclose(xyz[2], virtual_cb(n, ca, c))
+    assert np.linalg.norm(xyz[2] - ca) > 1.4  # a real displacement, not Calpha
+    assert xyz[3].tolist() == [3.0, 0.0, 0.0]
     assert out["B"][0] == "K"
+
+
+def test_atom14_cbeta_uses_slot_4_and_glycine_calpha():
+    rng = np.random.default_rng(5)
+    pos = rng.normal(size=(4, 14, 3))
+    exists = np.zeros((4, 14), dtype=bool)
+    exists[:, [ATOM14_INDEX["N"], ATOM14_INDEX["CA"], ATOM14_INDEX["C"]]] = True
+    exists[[1, 2], ATOM14_INDEX["CB"]] = True     # glycine (0) and residue 3 have no CB
+    exists[3, ATOM14_INDEX["CA"]] = False         # ... and residue 3 no Calpha either
+    cb = cb_from_atom14(pos, exists, "GAVK")
+    assert np.array_equal(cb[0], pos[0, 1])
+    assert np.array_equal(cb[1], pos[1, 4]) and np.array_equal(cb[2], pos[2, 4])
+    assert np.isnan(cb[3]).all()
+    exists[2, ATOM14_INDEX["CB"]] = False
+    cb = cb_from_atom14(pos, exists, "GAVK")
+    assert np.allclose(cb[2], virtual_cb(pos[2, 0], pos[2, 1], pos[2, 2]))
+
+
+def test_label_build_and_external_reader_share_the_virtual_cbeta():
+    # Static: pdb_utils needs Bio/gemmi, absent from the local env.
+    src = (ROOT / "src/data/utils/pdb_utils.py").read_text()
+    assert "from src.data.utils.cb_geometry import virtual_cb" in src
+    assert "def virtual_cb" not in src
 
 
 def test_sequence_map_follows_blocks_across_gaps():

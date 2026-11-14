@@ -130,7 +130,11 @@ def main() -> int:
                     help="Defaults to <split-dir>/chain_clusters.tsv")
     ap.add_argument("--no-cluster-ids", default=None,
                     help="Defaults to <split-dir>/no_cluster_ids.txt")
-    ap.add_argument("--corrupt-ids", default="data/corrupt_ids.txt")
+    ap.add_argument("--corrupt-ids", default="data/corrupt_ids.txt",
+                    help="Optional; '' disables it (generation 2026cb has no corrupt list).")
+    ap.add_argument("--skip-ids", action="append", default=[],
+                    help="Further chain-id lists the dataset skips (repeatable); each must exist. "
+                         "2026cb: low_cb_ids.txt and same_protein_as_train_ids.txt.")
     ap.add_argument("--caps", nargs="+", type=int,
                     default=[1, 2, 4, 8, 16, 32, 64, 128])
     ap.add_argument("--out-tsv", default=None,
@@ -159,9 +163,17 @@ def main() -> int:
                 chain2cluster[cols[i_id]] = int(cols[i_cl])
 
     drop = verify.read_stems(no_cluster)
-    corrupt_path = resolve(args.corrupt_ids)
-    if corrupt_path.exists():
-        drop |= verify.read_stems(corrupt_path)
+    if args.corrupt_ids:
+        corrupt_path = resolve(args.corrupt_ids)
+        if corrupt_path.exists():
+            drop |= verify.read_stems(corrupt_path)
+    for path in args.skip_ids:
+        skip_path = resolve(path)
+        if not skip_path.is_file():
+            raise SystemExit(f"--skip-ids {skip_path} does not exist")
+        stems = verify.read_stems(skip_path)
+        print(f"skip list {skip_path.name}: {len(stems)} chains")
+        drop |= stems
 
     all_stems = set(chain2cluster)
     caps: List[Optional[int]] = list(args.caps) + [None]
