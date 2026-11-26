@@ -16,6 +16,7 @@
 #   ./configs/experiment/launch_paper_8M.sh --select-rows-aligner-gate                       # the same for the 4 gate cells
 #   ./configs/experiment/launch_paper_8M.sh --ablations         # 6 jobs: the paper ablations on the frozen 2026cb stack
 #   ./configs/experiment/launch_paper_8M.sh --final-eval-2026cb # bs=1 test of all 10 cells + raw ESM-2, after --ablations
+#   ./configs/experiment/launch_paper_8M.sh --cap-check-2026cb --code 3c130f1  # 2 jobs: uncapped bs=1 test, full + control
 #   ./configs/experiment/launch_paper_8M.sh --smoke
 #   ./configs/experiment/launch_paper_8M.sh --core
 #   ./configs/experiment/launch_paper_8M.sh --supplementary
@@ -37,7 +38,7 @@ SELECT_TASK=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --aligner-gate|--select-eval-aligner-gate|--select-rows-aligner-gate|--ablations|--final-eval-2026cb|--gate|--smoke|--core|--trufor-controls|--trufor-panel|--supplementary|--final-eval|--final-eval-controls|--final-eval-trufor-panel|--all)
+        --aligner-gate|--select-eval-aligner-gate|--select-rows-aligner-gate|--ablations|--final-eval-2026cb|--cap-check-2026cb|--gate|--smoke|--core|--trufor-controls|--trufor-panel|--supplementary|--final-eval|--final-eval-controls|--final-eval-trufor-panel|--all)
             if [[ -n "${MODE}" ]]; then
                 echo "Choose exactly one launch mode." >&2
                 exit 2
@@ -72,7 +73,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            sed -n '2,24p' "$0"
+            sed -n '2,25p' "$0"
             exit 0
             ;;
         *)
@@ -95,7 +96,7 @@ require_clean_worktree
 case "${MODE}" in
     # The 2026cb panel runs from a snapshot too: its jobs may wait in the queue
     # while the live checkout moves to another branch.
-    aligner-gate|select-eval-aligner-gate|select-rows-aligner-gate|select-train|select-eval|select-rows|ablations|final-eval-2026cb)
+    aligner-gate|select-eval-aligner-gate|select-rows-aligner-gate|select-train|select-eval|select-rows|ablations|final-eval-2026cb|cap-check-2026cb)
         CODE_REF="${CODE_REF:-HEAD}"
         ;;
 esac
@@ -124,6 +125,8 @@ submit_final_eval() {
     local train_task="$2"
     local job_suffix="${3:-bs1}"
     local extra_args="${4:-}"
+    local validate="${5:-true}"
+    local time_limit="${6:-04:00:00}"
     # logs/ still holds runs from the 2025 data generation, and "newest .ckpt"
     # would silently pick one of those for any cell not yet re-run. Refuse
     # anything older than the rebuild.
@@ -151,8 +154,8 @@ submit_final_eval() {
     local job_name="${train_task}_${job_suffix}"
     local command="PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python src/eval.py \
 experiment=${experiment} task_name=${job_name} ckpt_path=${ckpt} \
-validate_before_test=true data.eval_batch_size=1 ${extra_args} logger=wandb 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
-    submit_job "${command}" "${job_name}" "04:00:00" 16 "256G" >/dev/null
+validate_before_test=${validate} data.eval_batch_size=1 ${extra_args} logger=wandb 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
+    submit_job "${command}" "${job_name}" "${time_limit}" 16 "256G" >/dev/null
 }
 
 # Mirrors submit_core cell for cell; run after --core has finished.
@@ -329,6 +332,20 @@ experiment=baseline/esm2_only test=true task_name=${b3} data.eval_batch_size=1 \
 2>&1 | tee ${TEMP_DIR}/${b3}.log" "${b3}" "08:00:00" 16 "256G" >/dev/null
 }
 
+# Pre-registered cap check (Methods; Supplementary Table S9b), redone on 2026cb
+# because the data and the models changed. Same two checkpoints as
+# --final-eval-2026cb, test only, every chain (no cap), no re-validation: the
+# criterion is on P@L_long and the paired retrieval gain, both threshold-free.
+# C=4/8/16 are then subset offline; the C=8 subset must reproduce the capped
+# --final-eval-2026cb tables exactly. Use --code 3c130f1, the code of that pass.
+# Expected ~2 h each (about 4.7x the capped test).
+submit_cap_check_2026cb() {
+    submit_final_eval "ablation/trufor_fusion_with_dist" "paper_8m_trufor_full_k4" "capfull" \
+        "data.max_chains_per_cluster=null" false "08:00:00"
+    submit_final_eval "ablation/trufor_no_templates" "paper_8m_trufor_no_templates" "capfull" \
+        "data.max_chains_per_cluster=null" false "08:00:00"
+}
+
 # NOTE: --supplementary is a MIXED bag, not a grouped panel and not a TruFor one:
 # standard-concat fusion, the historical dist-less TruFor (A2, confounded), a
 # dilated head and the k-sweep. After Stage E it is not a ready panel for the
@@ -369,6 +386,9 @@ case "${MODE}" in
         ;;
     final-eval-2026cb)
         submit_final_eval_2026cb
+        ;;
+    cap-check-2026cb)
+        submit_cap_check_2026cb
         ;;
     gate)
         submit_gate

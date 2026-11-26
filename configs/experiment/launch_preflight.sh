@@ -19,7 +19,8 @@
 #   ./configs/experiment/launch_preflight.sh --only esm3b-cache     # ESM-2 3B embeddings of the train/val/test chains
 #   ./configs/experiment/launch_preflight.sh --only identity-2026cb # Table 2 identity audit on the 2026cb headline pair
 #   ./configs/experiment/launch_preflight.sh --only composition-2026cb  # split and cluster composition of 2026cb
-# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest, esm3b-cache, identity-2026cb and composition-2026cb are opt-in and never part of --all.
+#   ./configs/experiment/launch_preflight.sh --only esm-crop-2026cb     # ESM cache coverage of crops, 650M cache, every header read
+# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest, esm3b-cache, identity-2026cb, composition-2026cb and esm-crop-2026cb are opt-in and never part of --all.
 
 set -euo pipefail
 
@@ -54,7 +55,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${MODE}" ]]; then
-    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb}." >&2
+    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb}." >&2
     exit 2
 fi
 
@@ -94,7 +95,7 @@ run_selected() {
 
 if [[ "${MODE}" == "only" ]]; then
     case "${ONLY}" in
-        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb) ;;
+        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb) ;;
         *)
             echo "Invalid --only value: ${ONLY}" >&2
             exit 2
@@ -403,3 +404,20 @@ python scripts/cluster_composition.py --split-dir ${splits} --corrupt-ids '' \
     submit_job "${command}" "${job_name}" "00:30:00" 4 "32G" >/dev/null
 }
 run_composition_2026cb
+
+# ESM cache coverage of the training and evaluation crops on 2026cb (Methods,
+# Supplementary Table S9d). Lengths and caches carry over from 2026 (the Cβ gate
+# kept every sequence), but the skip lists and the evaluated populations
+# changed, so the training shares are re-measured. One cache is enough: on 2026
+# the 8M and 650M runs agreed digit for digit. CPU work; ~1.5-3 h for the headers.
+run_esm_crop_2026cb() {
+    local key="esm-crop-2026cb"
+    if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
+        return
+    fi
+    local job_name="paper_esm_crop_coverage_650m_2026cb"
+    local command="python scripts/check_esm_crop_coverage.py \
+--experiment trufor_fusion_with_dist_650M --read-all-cache-lengths 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
+    submit_job "${command}" "${job_name}" "04:00:00" 4 "32G" >/dev/null
+}
+run_esm_crop_2026cb
