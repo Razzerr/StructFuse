@@ -28,6 +28,7 @@ import argparse
 import json
 import zipfile
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -133,6 +134,9 @@ def main() -> None:
     ap.add_argument("--read-all-cache-lengths", action="store_true",
                     help="Read every chain's cache header instead of sampling short "
                          "ones. Slower, but makes the result unconditional.")
+    ap.add_argument("--workers", type=int, default=16,
+                    help="Threads for the cache-header reads (I/O-bound; the result "
+                         "does not depend on it).")
     ap.add_argument("--verify-sample", type=int, default=2000,
                     help="Short chains whose cache length is read anyway, to test the "
                          "min(L, max_len) assumption instead of trusting it.")
@@ -201,9 +205,14 @@ def main() -> None:
     unreadable: list[str] = []
 
     def read_into(stems) -> int:
+        # Header reads are latency-bound on the network filesystem (~35-45 ms
+        # each serially); threads overlap the waits. map() keeps input order, so
+        # the result does not depend on the number of workers.
+        stems = list(stems)
+        with ThreadPoolExecutor(max_workers=args.workers) as ex:
+            lens = list(ex.map(lambda st: cached_len(cache, st), stems))
         bad = 0
-        for stem in stems:
-            c = cached_len(cache, stem)
+        for stem, c in zip(stems, lens):
             if c is None:
                 unreadable.append(stem)
                 continue

@@ -409,7 +409,9 @@ run_composition_2026cb
 # Supplementary Table S9d). Lengths and caches carry over from 2026 (the Cβ gate
 # kept every sequence), but the skip lists and the evaluated populations
 # changed, so the training shares are re-measured. One cache is enough: on 2026
-# the 8M and 650M runs agreed digit for digit. CPU work; ~1.5-3 h for the headers.
+# the 8M and 650M runs agreed digit for digit. CPU work. Serial header reads on
+# storage_6 take ~35-45 ms each, so 401k headers timed out at 4 h (job 9756764);
+# 16 threads measured 2.6 ms per header (~17 min for all).
 run_esm_crop_2026cb() {
     local key="esm-crop-2026cb"
     if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
