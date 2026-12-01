@@ -20,7 +20,9 @@
 #   ./configs/experiment/launch_preflight.sh --only identity-2026cb # Table 2 identity audit on the 2026cb headline pair
 #   ./configs/experiment/launch_preflight.sh --only composition-2026cb  # split and cluster composition of 2026cb
 #   ./configs/experiment/launch_preflight.sh --only esm-crop-2026cb     # ESM cache coverage of crops, 650M cache, every header read
-# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest, esm3b-cache, identity-2026cb, composition-2026cb and esm-crop-2026cb are opt-in and never part of --all.
+#   ./configs/experiment/launch_preflight.sh --only k-info-2026cb-smoke # 200 chains per split, gate check first
+#   ./configs/experiment/launch_preflight.sh --only k-info-2026cb       # information added by templates 1..16, no model
+# cost*, export-maps*, esmfold*, casefix-audit, cb-rebuild, cb-low-list, seq-overlap, cb-data, verify-clusters, pytest, esm3b-cache, identity-2026cb, composition-2026cb, esm-crop-2026cb and k-info-2026cb* are opt-in and never part of --all.
 
 set -euo pipefail
 
@@ -55,7 +57,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${MODE}" ]]; then
-    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb}." >&2
+    echo "Choose --all or --only {verify|coverage|coverage8m|ceiling|correlation|cost-smoke|cost|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb|k-info-2026cb-smoke|k-info-2026cb}." >&2
     exit 2
 fi
 
@@ -95,7 +97,7 @@ run_selected() {
 
 if [[ "${MODE}" == "only" ]]; then
     case "${ONLY}" in
-        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb) ;;
+        verify|coverage|coverage8m|ceiling|correlation|cost|cost-smoke|export-maps|export-maps-notpl|esmfold-casp16-smoke|esmfold-casp16|casefix-audit|cb-rebuild|cb-low-list|seq-overlap|cb-data|verify-clusters|pytest|esm3b-cache|identity-2026cb|composition-2026cb|esm-crop-2026cb|k-info-2026cb-smoke|k-info-2026cb) ;;
         *)
             echo "Invalid --only value: ${ONLY}" >&2
             exit 2
@@ -423,3 +425,21 @@ run_esm_crop_2026cb() {
     submit_job "${command}" "${job_name}" "04:00:00" 4 "32G" >/dev/null
 }
 run_esm_crop_2026cb
+
+# Information added by each retrieved template, without a model (decision
+# 2026-12-01): the production PriorBuilder at topk = 1..16 on the evaluated
+# validation and test chains of the 650M headline, compared with the labels.
+# The gate requires topk = 4 to be bit-identical to the evaluation collate's own
+# prior. ESM features are not read (data.esm_embeddings_dir=null). Run the smoke
+# first; it scans 200 chains per split and must report the gate as passed.
+run_k_info_2026cb() {
+    local key="$1" job_name="$2" time_limit="$3" extra="$4"
+    if [[ "${MODE}" != "only" || "${ONLY}" != "${key}" ]]; then
+        return
+    fi
+    local command="python scripts/k_informativeness.py experiment=trufor_fusion_with_dist_650M \
+data.esm_embeddings_dir=null data.num_workers=16 +kinfo.kmax=16 ${extra} 2>&1 | tee ${TEMP_DIR}/${job_name}.log"
+    submit_job "${command}" "${job_name}" "${time_limit}" 16 "256G" >/dev/null
+}
+run_k_info_2026cb "k-info-2026cb-smoke" "paper_k_info_650m_2026cb_smoke" "01:00:00" "+kinfo.max_chains=200"
+run_k_info_2026cb "k-info-2026cb"       "paper_k_info_650m_2026cb"       "08:00:00" ""
